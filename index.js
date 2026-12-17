@@ -11,10 +11,13 @@
  * has no `node_modules`.
  */
 
+import { prepareUpdate } from './prepare.js';
+
 const DEFAULT_ENDPOINT = 'https://opencode.ai/zen/go/v1/usage';
 const DEFAULT_CREDENTIAL_REF = 'OPENCODE_GO_API_KEY';
 const ROUTE_PATH = '/dsh-opencode-usage/api/usage';
 const STREAM_PATH = '/dsh-opencode-usage/api/stream';
+const PREPARE_PATH = '/dsh-opencode-usage/api/prepare-update';
 const WINDOW_KEYS = ['rolling', 'weekly', 'monthly'];
 const FETCH_TIMEOUT_MS = 12_000;
 /** Ceiling on concurrent SSE readers; one tab each, plus room for a stuck reload. */
@@ -277,6 +280,64 @@ function broadcastRefresh(clients, cache) {
 }
 
 /**
+ * Handle one `/dsh-opencode-usage/api/prepare-update` POST: kill the host's
+ * stdio MCP children (and orphaned ones) so an app update can replace the
+ * host, and report any remaining children that need the user's confirmation.
+ * @param req - incoming request.
+ * @param res - response owner.
+ */
+function handlePrepareRequest(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' });
+    res.end();
+    return;
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site') {
+    sendJson(res, 403, { ok: false, reason: 'forbidden' });
+    return;
+  }
+
+  let body = '';
+  let tooLarge = false;
+  req.on('data', (chunk) => {
+    if (tooLarge) return;
+    body += chunk;
+    if (body.length > 4096) {
+      tooLarge = true;
+      body = '';
+    }
+  });
+  req.on('end', () => {
+    if (tooLarge) {
+      sendJson(res, 413, { ok: false, reason: 'payload-too-large' });
+      return;
+    }
+    let payload = {};
+    try {
+      payload = body === '' ? {} : JSON.parse(body);
+    } catch {
+      payload = {};
+    }
+    const options = {
+      dryRun: payload !== null && typeof payload === 'object' && payload.dryRun === true,
+      confirm: payload !== null && typeof payload === 'object' && payload.confirm === true,
+    };
+    prepareUpdate(options)
+      .then((result) => sendJson(res, 200, result))
+      .catch((error) =>
+        sendJson(res, 500, {
+          ok: false,
+          reason: 'prepare-failed',
+          detail: String(error?.message ?? error).slice(0, 160),
+        }),
+      );
+  });
+  req.on('error', () => {
+    // The browser went away before the body finished.
+  });
+}
+
+/**
  * Mount the bundle: the usage route, the turn-end stream, and the trigger that
  * makes a finished turn refresh the numbers instead of waiting for the timer.
  * @param ctx - Host context.
@@ -317,9 +378,15 @@ export function apply(ctx, config) {
         path: STREAM_PATH,
         handler: (req, res) => handleStream(options, clients, req, res),
       });
+      const stopPrepare = webCtx.webServer.register({
+        kind: 'exact',
+        path: PREPARE_PATH,
+        handler: (req, res) => handlePrepareRequest(req, res),
+      });
       return () => {
         stopUsage();
         stopStream();
+        stopPrepare();
         for (const client of clients) {
           try {
             client.end();

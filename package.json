@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-usage-sidebar",
-  "version": "0.5.1",
+  "version": "0.6.2",
   "type": "module",
   "description": "OpenCode subscription usage (5-hour, weekly, monthly) in the DSH sidebar footer, with a live countdown to the monthly reset.",
   "license": "MIT",
@@ -30,6 +30,8 @@
   "files": [
     "index.js",
     "client.js",
+    "prepare.js",
+    "prepare-guard.ps1",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg"

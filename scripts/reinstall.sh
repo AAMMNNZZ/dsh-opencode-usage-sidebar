@@ -38,4 +38,8 @@ grep -m1 '"version"' "$INSTALLED/package.json"
 grep -q "\"version\": \"$VERSION\"" "$INSTALLED/package.json" && echo "version matches $VERSION" || { echo "VERSION MISMATCH (expected $VERSION)"; status=1; }
 cmp -s "$WS/client.js" "$INSTALLED/client.js" && echo "client.js matches workspace" || { echo "client.js MISMATCH"; status=1; }
 cmp -s "$WS/index.js" "$INSTALLED/index.js" && echo "index.js matches workspace" || { echo "index.js MISMATCH"; status=1; }
+cmp -s "$WS/prepare.js" "$INSTALLED/prepare.js" && echo "prepare.js matches workspace" || { echo "prepare.js MISMATCH"; status=1; }
+cmp -s "$WS/prepare-guard.ps1" "$INSTALLED/prepare-guard.ps1" && echo "prepare-guard.ps1 matches workspace" || { echo "prepare-guard.ps1 MISMATCH"; status=1; }
+cmp -s "$WS/prepare.js" "$INSTALLED/prepare.js" && echo "prepare.js matches workspace" || { echo "prepare.js MISMATCH"; status=1; }
+cmp -s "$WS/prepare-guard.ps1" "$INSTALLED/prepare-guard.ps1" && echo "prepare-guard.ps1 matches workspace" || { echo "prepare-guard.ps1 MISMATCH"; status=1; }
 exit $status

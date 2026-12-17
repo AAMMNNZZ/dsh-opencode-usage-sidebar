@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const NS = 'opencodeUsage';
     const ENDPOINT = '/dsh-opencode-usage/api/usage';
     const STREAM = '/dsh-opencode-usage/api/stream';
+    const PREPARE = '/dsh-opencode-usage/api/prepare-update';
     const MIN_POLL_SEC = 15;
     const RETRY_MS = 60_000;
     /** Minimum gap between two wake-up refreshes, so a burst costs one request. */
@@ -38,6 +39,21 @@ window.__ModuleLoader__.load({
         'usage.minuteUnit': '分',
         'usage.secondUnit': '秒',
         'usage.refreshing': '即将刷新',
+        'usage.prepare': '准备更新',
+        'usage.preparing': '准备中…',
+        'usage.prepareReady': '已就绪',
+        'usage.prepareTitle': '清理会阻止 DSH 更新的后台进程',
+        'usage.prepareReadyTitle': '已清理后台占用进程，现在可以点击更新；重启前 MCP 工具暂时不可用',
+        'usage.prepareNoteReady': '已清理后台进程，可以点击更新（重启前 MCP 工具不可用）',
+        'usage.prepareNoteFailed': '准备更新失败：',
+        'usage.prepareDialogTitle': '关闭以下进程以便更新',
+        'usage.prepareDialogIntro': '以下进程正在运行，更新前需要关闭。关闭它们会影响对应的对话或工作区：',
+        'usage.prepareItemProcess': '归属：无法自动识别具体对话或工作区；关闭后，正在使用该进程的对话或工作区任务会被中断。',
+        'usage.prepareItemForeign': '归属：另一个正在运行的 DSH 实例的全局工具（{label}）；关闭后那个实例里对应的工具会暂时不可用。',
+        'usage.prepareCancel': '取消',
+        'usage.prepareConfirm': '仍然关闭并继续',
+        'usage.prepareRunning': '处理中…',
+        'usage.prepareIncomplete': '仍有后台进程未退出，请重试',
       },
       en: {
         'usage.title': 'OpenCode subscription usage',
@@ -251,6 +267,120 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Rounded-rectangle "prepare update" button beside the refresh action.
+     * The labels are fixed Chinese text on purpose: this affordance is
+     * Chinese-only regardless of the DSH display language.
+     * @param props - prepare state, click handler.
+     */
+    function PrepareButton(props) {
+      const { prepare, onClick } = props;
+      const p = (key) => DICTS.zh[key] ?? key;
+      const busy = prepare.status === 'working';
+      const ready = prepare.status === 'ready';
+      const label = busy ? p('usage.preparing') : ready ? p('usage.prepareReady') : p('usage.prepare');
+      const title = ready ? p('usage.prepareReadyTitle') : p('usage.prepareTitle');
+      return h(
+        'button',
+        {
+          type: 'button',
+          title,
+          'aria-label': label,
+          disabled: busy,
+          onClick,
+          style: {
+            ...S.prepare,
+            color: ready ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-secondary)',
+            cursor: busy ? 'default' : 'pointer',
+            opacity: busy ? 0.65 : 1,
+          },
+          onMouseEnter: (event) => {
+            if (ready || busy) return;
+            event.currentTarget.style.background = 'var(--dsw-alias-bg-layer-2)';
+            event.currentTarget.style.color = 'var(--dsw-alias-label-primary)';
+          },
+          onMouseLeave: (event) => {
+            event.currentTarget.style.background = 'transparent';
+            event.currentTarget.style.color = ready
+              ? 'var(--dsw-alias-state-success-primary)'
+              : 'var(--dsw-alias-label-secondary)';
+          },
+        },
+        label,
+      );
+    }
+
+    /**
+     * Confirmation dialog listing host children that are not safe to kill
+     * without the user's consent.
+     * The dialog text is fixed Chinese text on purpose (see PrepareButton).
+     * @param props - items, busy flag, cancel/confirm handlers.
+     */
+    function PrepareDialog(props) {
+      const { items, busy, onCancel, onConfirm } = props;
+      const p = (key) => DICTS.zh[key] ?? key;
+      if (!Array.isArray(items) || items.length === 0) return null;
+      return h(
+        'div',
+        {
+          style: S.overlay,
+          role: 'presentation',
+          onClick: (event) => {
+            if (event.target === event.currentTarget && !busy) onCancel();
+          },
+        },
+        h(
+          'div',
+          { style: S.dialog, role: 'dialog', 'aria-modal': 'true', 'aria-label': p('usage.prepareDialogTitle') },
+          h('div', { style: S.dialogTitle }, p('usage.prepareDialogTitle')),
+          h('div', { style: S.dialogIntro }, p('usage.prepareDialogIntro')),
+          h(
+            'div',
+            { style: S.dialogList },
+            items.map((item, index) =>
+              h(
+                'div',
+                { key: `${item.pid}-${index}`, style: S.dialogItem },
+                h('div', { style: S.dialogItemHead }, `${item.name || 'process'}  ·  PID ${item.pid}`),
+                item.cmd ? h('div', { style: S.dialogCmd }, item.cmd) : null,
+                h(
+                  'div',
+                  { style: S.dialogImpact },
+                  item.kind === 'foreign'
+                    ? p('usage.prepareItemForeign').replace('{label}', item.mcp || 'MCP')
+                    : p('usage.prepareItemProcess'),
+                ),
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { style: S.dialogActions },
+            h(
+              'button',
+              {
+                type: 'button',
+                style: { ...S.btnGhost, opacity: busy ? 0.6 : 1, cursor: busy ? 'default' : 'pointer' },
+                disabled: busy,
+                onClick: onCancel,
+              },
+              p('usage.prepareCancel'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                style: { ...S.btnPrimary, opacity: busy ? 0.6 : 1, cursor: busy ? 'default' : 'pointer' },
+                disabled: busy,
+                onClick: onConfirm,
+              },
+              busy ? p('usage.prepareRunning') : p('usage.prepareConfirm'),
+            ),
+          ),
+        ),
+      );
+    }
+
+    /**
      * The sidebar-foot card.
      * @param props - slot props (`wide`) plus the bound translate function.
      */
@@ -260,6 +390,8 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState({ status: 'loading', data: null });
       const [nonce, setNonce] = useState(0);
       const lastFetchRef = useRef(0);
+      const [prepare, setPrepare] = useState({ status: 'idle', killed: 0, needsConfirm: [], error: '' });
+      const prepareBusyRef = useRef(false);
 
       useEffect(() => {
         let cancelled = false;
@@ -331,6 +463,41 @@ window.__ModuleLoader__.load({
         return () => source.close();
       }, []);
 
+      // Ask the Host to clear background children that would keep its stdio
+      // pipes open across the app update; `confirm` answers the dialog.
+      async function runPrepare(confirm) {
+        if (prepareBusyRef.current) return;
+        prepareBusyRef.current = true;
+        setPrepare((previous) => ({ ...previous, status: 'working', error: '' }));
+        try {
+          const response = await fetch(PREPARE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            cache: 'no-store',
+            credentials: 'same-origin',
+            body: JSON.stringify(confirm === true ? { confirm: true } : {}),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || data === null || data.ok !== true) {
+            const detail = data?.detail || data?.reason || `HTTP ${response.status}`;
+            throw new Error(String(detail));
+          }
+          const needsConfirm = Array.isArray(data.needsConfirm) ? data.needsConfirm : [];
+          const ready = data.ready === true && needsConfirm.length === 0;
+          setPrepare({
+            status: ready ? 'ready' : needsConfirm.length > 0 ? 'confirm' : 'failed',
+            killed: Array.isArray(data.killed) ? data.killed.length : 0,
+            needsConfirm,
+            error: ready || needsConfirm.length > 0 ? '' : (DICTS.zh['usage.prepareIncomplete'] ?? ''),
+          });
+        } catch (error) {
+          prepareBusyRef.current = false;
+          setPrepare({ status: 'failed', killed: 0, needsConfirm: [], error: String(error?.message ?? error) });
+          return;
+        }
+        prepareBusyRef.current = false;
+      }
+
       // The rail is an icon column: a three-row card cannot hold its geometry.
       if (!wide) return null;
 
@@ -339,23 +506,54 @@ window.__ModuleLoader__.load({
 
       if (state.status === 'loading') return null;
 
+      const actions = h(
+        'div',
+        { style: S.headerActions },
+        h(PrepareButton, { prepare, onClick: () => runPrepare(false) }),
+        h(RefreshButton, { t, onClick: () => setNonce((value) => value + 1) }),
+      );
+      const note =
+        prepare.status === 'ready'
+          ? h('div', { style: S.note }, DICTS.zh['usage.prepareNoteReady'])
+          : prepare.status === 'failed' && prepare.error
+            ? h(
+                'div',
+                { style: { ...S.note, color: 'var(--dsw-alias-state-error-primary)' } },
+                `${DICTS.zh['usage.prepareNoteFailed']}${prepare.error}`,
+              )
+            : null;
+      const dialog = h(PrepareDialog, {
+        items: prepare.needsConfirm,
+        busy: prepare.status === 'working',
+        onCancel: () => {
+          if (prepare.status !== 'working') setPrepare({ status: 'idle', killed: 0, needsConfirm: [], error: '' });
+        },
+        onConfirm: () => runPrepare(true),
+      });
+
       if (data === null || data.ok !== true) {
         if (data && data.reason === 'missing-credential') return null;
         return h(
-          'div',
-          { style: S.card, role: 'group', 'aria-label': t('usage.title') },
+          React.Fragment,
+          null,
           h(
             'div',
-            { style: S.header },
+            { style: S.card, role: 'group', 'aria-label': t('usage.title') },
             h(
-              'span',
-              { style: S.brand },
-              h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-idle-primary)' } }),
-              'OpenCode',
+              'div',
+              { style: S.header },
+              h(
+                'span',
+                { style: S.brand },
+                h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-idle-primary)' } }),
+                'OpenCode',
+              ),
+              actions,
             ),
-            h(RefreshButton, { t, onClick: () => setNonce((value) => value + 1) }),
+            note,
+            h('div', { style: S.unavailable }, t('usage.unavailable')),
           ),
-          h('div', { style: S.unavailable }, t('usage.unavailable')),
+          dialog,
         );
       }
 
@@ -365,35 +563,43 @@ window.__ModuleLoader__.load({
       const monthly = windows.find((window) => window.key === 'monthly');
 
       return h(
-        'div',
-        { style: S.card, role: 'group', 'aria-label': t('usage.title'), 'data-opencode-usage': '1' },
+        React.Fragment,
+        null,
         h(
           'div',
-          { style: S.header },
+          { style: S.card, role: 'group', 'aria-label': t('usage.title'), 'data-opencode-usage': '1' },
           h(
-            'span',
-            { style: S.brand },
-            h('span', {
-              style: {
-                ...S.dot,
-                background: limited ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-success-primary)',
-              },
-            }),
-            'OpenCode',
-            monthly ? h(ResetCountdown, { t, resetAt: monthly.resetsAt }) : null,
+            'div',
+            { style: S.header },
+            h(
+              'span',
+              { style: S.brand },
+              h('span', {
+                style: {
+                  ...S.dot,
+                  background: limited
+                    ? 'var(--dsw-alias-state-error-primary)'
+                    : 'var(--dsw-alias-state-success-primary)',
+                },
+              }),
+              'OpenCode',
+              monthly ? h(ResetCountdown, { t, resetAt: monthly.resetsAt }) : null,
+            ),
+            actions,
           ),
-          h(RefreshButton, { t, onClick: () => setNonce((value) => value + 1) }),
+          note,
+          windows.map((window) =>
+            h(UsageRow, {
+              key: window.key,
+              t,
+              label: t(`usage.${window.key}`),
+              percent: Number(window.percent) || 0,
+              resetAt: window.resetsAt,
+              limited: window.limited === true,
+            }),
+          ),
         ),
-        windows.map((window) =>
-          h(UsageRow, {
-            key: window.key,
-            t,
-            label: t(`usage.${window.key}`),
-            percent: Number(window.percent) || 0,
-            resetAt: window.resetsAt,
-            limited: window.limited === true,
-          }),
-        ),
+        dialog,
       );
     }
 
@@ -502,6 +708,143 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-secondary)',
         cursor: 'pointer',
         flex: '0 0 auto',
+      },
+      headerActions: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px',
+        flex: '0 0 auto',
+      },
+      prepare: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '16px',
+        padding: '0 6px',
+        borderRadius: '5px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: '10px',
+        lineHeight: 1,
+        fontWeight: 500,
+        letterSpacing: 'normal',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        flex: '0 0 auto',
+      },
+      note: {
+        fontSize: '10px',
+        lineHeight: 1.4,
+        color: 'var(--dsw-alias-label-secondary)',
+        opacity: 0.78,
+      },
+      overlay: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 2147483000,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px',
+        boxSizing: 'border-box',
+        background: 'rgba(0, 0, 0, 0.45)',
+      },
+      dialog: {
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '420px',
+        maxHeight: '80vh',
+        overflow: 'auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        padding: '14px 16px',
+        borderRadius: '12px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)',
+        fontSize: '12px',
+        lineHeight: 1.5,
+        textAlign: 'left',
+        boxShadow: '0 12px 32px rgba(0, 0, 0, 0.32)',
+      },
+      dialogTitle: {
+        fontSize: '13px',
+        fontWeight: 600,
+      },
+      dialogIntro: {
+        fontSize: '12px',
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      dialogList: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+        maxHeight: '40vh',
+        overflow: 'auto',
+      },
+      dialogItem: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '4px',
+        padding: '8px 10px',
+        borderRadius: '8px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+      },
+      dialogItemHead: {
+        fontSize: '12px',
+        fontWeight: 600,
+        wordBreak: 'break-word',
+      },
+      dialogCmd: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+        fontSize: '10px',
+        lineHeight: 1.45,
+        color: 'var(--dsw-alias-label-secondary)',
+        wordBreak: 'break-all',
+        opacity: 0.85,
+      },
+      dialogImpact: {
+        fontSize: '11px',
+        lineHeight: 1.45,
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      dialogActions: {
+        display: 'flex',
+        justifyContent: 'flex-end',
+        gap: '8px',
+      },
+      btnGhost: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '5px 12px',
+        borderRadius: '7px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: '12px',
+        cursor: 'pointer',
+      },
+      btnPrimary: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '5px 12px',
+        borderRadius: '7px',
+        border: 'none',
+        background: 'var(--dsw-alias-state-error-primary)',
+        color: '#fff',
+        fontSize: '12px',
+        cursor: 'pointer',
       },
     };
 
